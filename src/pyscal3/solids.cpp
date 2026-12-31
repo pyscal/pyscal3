@@ -125,31 +125,15 @@ py::tuple calculate_bonds(const nl_index& offsets,
     return py::make_tuple(bonds, sij, avg_sij, solid);
 }
 
-static void extract_cluster(std::int64_t seed,
-	int clusterindex,
-	const bool* condition,
-	const std::int64_t* off,
-	const std::int64_t* nb,
-	const double* dist,
-	const vector<double>& cutoff,
-	std::int64_t* cluster){
-
-	// depth-first search with an explicit stack: a recursive search
-	// overflowed the call stack for clusters of a few 100 000 atoms
-	vector<std::int64_t> stack(1, seed);
-	while (!stack.empty()){
-		const std::int64_t ti = stack.back();
-		stack.pop_back();
-		for (std::int64_t ci=off[ti]; ci<off[ti+1]; ci++){
-			const std::int64_t cc = nb[ci];
-			if (!condition[cc]) continue;
-			if (!(dist[ci] <= cutoff[ti])) continue;
-			if (cluster[cc] == -1){
-				cluster[cc] = clusterindex;
-				stack.push_back(cc);
-			}
-		}
-	}
+// Roots store the negative component size. Shorten paths iteratively so
+// that even large clusters do not require a recursive traversal.
+static std::int64_t cluster_root(vector<std::int64_t>& parent, std::int64_t i){
+    while (parent[i] >= 0){
+        const auto p = parent[i];
+        if (parent[p] >= 0) parent[i] = parent[p];
+        i = p;
+    }
+    return i;
 }
 
 py::array_t<std::int64_t> find_clusters(const nl_index& offsets,
@@ -167,23 +151,35 @@ py::array_t<std::int64_t> find_clusters(const nl_index& offsets,
     const bool* cond = condition.data();
     const py::ssize_t nop = offsets.shape(0) - 1;
 
-    vector<double> cutoff(atom_cutoff.data(), atom_cutoff.data() + nop);
-    if (clustercutoff != 0){
-        fill(cutoff.begin(), cutoff.end(), clustercutoff);
+    // A neighbor list need not be reciprocal. Join the endpoints of
+    // every qualifying bond, even if its target was visited earlier.
+    vector<std::int64_t> parent(nop, -1);
+    for (py::ssize_t ti=0; ti<nop; ti++){
+        if (!cond[ti]) continue;
+        const double cutoff = clustercutoff == 0 ? atom_cutoff.data()[ti] : clustercutoff;
+        auto root = cluster_root(parent, ti);
+        for (auto ci=off[ti]; ci<off[ti+1]; ci++){
+            const auto tj = nb[ci];
+            if (!cond[tj] || !(dist[ci] <= cutoff)) continue;
+            auto other = cluster_root(parent, tj);
+            if (root == other) continue;
+            // Attach the smaller component to the larger one.
+            if (parent[root] > parent[other]) std::swap(root, other);
+            parent[root] += parent[other];
+            parent[other] = root;
+        }
     }
 
+    // Number components from one in order of first selected atom.
     py::array_t<std::int64_t> cluster(nop);
     std::int64_t* cl = cluster.mutable_data();
     fill(cl, cl + nop, -1);
-    int clusterindex = 0;
-
+    std::int64_t clusterindex = 0;
     for (py::ssize_t ti=0; ti<nop; ti++){
         if (!cond[ti]) continue;
-        if (cl[ti] == -1){
-            clusterindex += 1;
-            cl[ti] = clusterindex;
-            extract_cluster(ti, clusterindex, cond, off, nb, dist, cutoff, cl);
-        }
+        const auto root = cluster_root(parent, ti);
+        if (cl[root] == -1) cl[root] = ++clusterindex;
+        cl[ti] = cl[root];
     }
     return cluster;
 }
