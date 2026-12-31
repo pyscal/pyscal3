@@ -108,6 +108,8 @@ pyscal.find_clusters(atoms, condition=solid)
 ```
 
 By default, clusters follow every bond of the neighbor list.
+For an asymmetric list, for example with a fixed number of nearest neighbors,
+the bond connects both atoms even if only one lists the other.
 With `cutoff` $r > 0$, in `find_solids` or `find_clusters`, only bonds shorter than or equal to $r$ are followed.
 
 ## Separating solid and liquid

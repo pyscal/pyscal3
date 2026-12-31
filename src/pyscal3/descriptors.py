@@ -1260,6 +1260,9 @@ def find_clusters(atoms: Atoms, condition, largest=True, cutoff=0, d=None):
     """
     Cluster atoms based on a boolean condition.
 
+    A bond connects two selected atoms even if only one lists the other
+    as a neighbor. The cutoff is applied to each listed bond.
+
     Parameters
     ----------
     atoms : ase.Atoms

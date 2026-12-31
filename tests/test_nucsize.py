@@ -52,3 +52,28 @@ def test_find_solids_fraction():
         atoms, bonds=0.8, threshold=0.5, avgthreshold=0.6, cluster=True
     )
     assert val == 16
+
+
+def test_clusters_with_one_way_neighbors():
+    """A one-way nearest-neighbor bond connects the same sites in either order."""
+    from ase import Atoms
+
+    # The sites at 0 and 1 are mutual nearest neighbors. The site at 3
+    # lists the site at 1, but the reverse bond is absent.
+    chain = Atoms("O3", positions=[[0, 0, 0], [1, 0, 0], [3, 0, 0]])
+    for atoms in (chain, chain[::-1]):
+        pyscal3.find_neighbors(atoms, method="number", nmax=1)
+        selected = np.ones(3, dtype=bool)
+        assert pyscal3.find_clusters(atoms, selected) == 3
+        np.testing.assert_array_equal(atoms.arrays["pyscal_cluster"], [1, 1, 1])
+
+        # Dropping the one-way bond leaves just the mutual pair.
+        assert pyscal3.find_clusters(atoms, selected, cutoff=1.5) == 2
+        np.testing.assert_array_equal(
+            atoms.arrays["pyscal_largest_cluster"], atoms.positions[:, 0] < 3
+        )
+
+        # Excluding the middle site leaves two singleton clusters.
+        selected = atoms.positions[:, 0] != 1
+        assert pyscal3.find_clusters(atoms, selected) == 1
+        np.testing.assert_array_equal(atoms.arrays["pyscal_cluster"], [1, -1, 2])
